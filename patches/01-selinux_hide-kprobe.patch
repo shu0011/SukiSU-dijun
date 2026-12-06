@@ -1,5 +1,5 @@
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 9d4dd6f..38cc384 100644
+index 9d4dd6f..228316e 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -30,6 +30,11 @@
@@ -309,15 +309,7 @@ index 9d4dd6f..38cc384 100644
      }
  
      ret = ksu_lsm_hook(&selinux_inode_setxattr_hook);
-@@ -603,39 +839,27 @@ static int ksu_selinux_hide_enable()
-     }
- 
-     return 0;
--
--unhook:
--    ksu_selinux_hide_unhook();
--    return -ENOSYS;
- }
+@@ -611,31 +847,23 @@ unhook:
  
  static void ksu_selinux_hide_unhook()
  {
@@ -364,7 +356,7 @@ index 9d4dd6f..38cc384 100644
      ksu_lsm_unhook(&selinux_setprocattr_hook);
  }
  
-@@ -713,11 +937,10 @@ static void hook_selinux_status_open()
+@@ -713,11 +941,10 @@ static void hook_selinux_status_open()
          }
          sel_open_handle_status_slot = &ops->open;
      }
@@ -379,7 +371,7 @@ index 9d4dd6f..38cc384 100644
          sel_open_handle_status_slot = NULL;
          orig_sel_open_handle_status = NULL;
      }
-@@ -744,6 +967,11 @@ void __exit ksu_selinux_hide_exit()
+@@ -744,6 +971,11 @@ void __exit ksu_selinux_hide_exit()
          ksu_selinux_hide_running = false;
      }
      mutex_unlock(&selinux_hide_mutex);
