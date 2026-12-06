@@ -130,17 +130,20 @@ jobs:
         id: version
         shell: bash
         run: |
-          set -euo pipefail
-          # Count this fork's own main (same source as Kbuild REPO_OWNER=shu0011),
-          # upstream formula: 30000 + count + 996.
-          # Prefer the official upstream (mirror) commit count so the version
-          # matches upstream CI (35xxx); fall back to this fork's main.
+          set -uo pipefail
+          # Upstream formula (SukiSU ci.yml): 30000 + <official main commit count> + 996.
+          # The official upstream lives on a private Forgejo mirror
+          # (git.zako.shirkneko.top:20004/shirkneko/SukiSU). GitHub-hosted runners
+          # cannot reach it, so pin the known count; bump this when re-syncing the
+          # source tree. A best-effort live refresh keeps it current when reachable.
+          UPSTREAM_COMMIT_COUNT=4142
           MIRROR_API="https://git.zako.shirkneko.top:20004/api/v1/repos/shirkneko/SukiSU"
-          COMMIT_COUNT=$(curl -fsSI "$MIRROR_API/commits?sha=main&limit=1" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Tt]otal-[Cc]ount:[[:space:]]*\([0-9]*\).*/\1/p')
-          if [ -z "$COMMIT_COUNT" ]; then
-            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-            COMMIT_COUNT=$(git rev-list --count refs/remotes/origin/main)
+          LIVE=""
+          if command -v curl >/dev/null 2>&1; then
+            LIVE=$(curl -ksS --max-time 8 "$MIRROR_API/commits?sha=main&limit=1" 2>/dev/null | tr -d '\r' | sed -n 's/^[Xx]-[Tt]otal-[Cc]ount:[[:space:]]*\([0-9]*\).*/\1/p' || true)
           fi
+          if [ -n "$LIVE" ]; then UPSTREAM_COMMIT_COUNT="$LIVE"; fi
+          COMMIT_COUNT="$UPSTREAM_COMMIT_COUNT"
           VERSION_CODE=$((30000 + COMMIT_COUNT + 996))
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "KernelSU version code: $VERSION_CODE (main commits: $COMMIT_COUNT)"
