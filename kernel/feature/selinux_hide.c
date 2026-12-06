@@ -961,8 +961,8 @@ static void hook_selinux_status_open()
         sel_open_handle_status_slot = NULL;
         return;
     }
-    /* This runs either from a late_load module or from late_initcall() below,
-     * so SMP and the kprobe subsystem are up and the fallback is safe. */
+    /* LKM path: the module is loaded after boot, so SMP and the kprobe
+     * subsystem are already up and the fallback is safe. */
     if (ksu_selinux_hide_install_slot(&status_open_slot, (void **)sel_open_handle_status_slot,
                                       (void *)ksu_selinux_hide_tramp_status, true)) {
         pr_err("selinux_hide: status slot degraded (neither patch nor kprobe)\n");
@@ -977,25 +977,12 @@ void __init ksu_selinux_hide_init()
         pr_err("Failed to register selinux_hide feature handler\n");
     }
     if (ksu_late_loaded) {
-        /* late-load module: the system is already up, hook immediately. */
         initialize_fake_status();
-        hook_selinux_status_open();
     } else {
-        /* Embedded (pid 1) build: hooking status_open here runs before SMP and
-         * the kprobe subsystem are ready. Defer to late_initcall(). */
         static_key_enable(&fake_status_initialize_key.key);
-        pr_info("selinux_hide: defer status_open hook to late_initcall\n");
     }
+    hook_selinux_status_open();
 }
-
-static int __init ksu_selinux_hide_status_hook_late(void)
-{
-    if (!ksu_late_loaded) {
-        hook_selinux_status_open();
-    }
-    return 0;
-}
-late_initcall(ksu_selinux_hide_status_hook_late);
 
 void __exit ksu_selinux_hide_exit()
 {
