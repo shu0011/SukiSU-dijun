@@ -204,9 +204,15 @@ static int ksu_selinux_hide_kprobe_arm(struct ksu_selinux_hide_slot *slot)
  * Returns 0 when either path is active, negative when the slot has to be left
  * alone.
  */
-static int ksu_selinux_hide_install_slot(struct ksu_selinux_hide_slot *slot, void **dst, void *replacement)
+static int ksu_selinux_hide_install_slot(struct ksu_selinux_hide_slot *slot, void **dst, void *replacement,
+                                         bool allow_kprobe)
 {
     int ret;
+
+    if (!dst || !*dst) {
+        pr_err("selinux_hide: %s target is NULL, skip\n", slot->name);
+        return -EINVAL;
+    }
 
     slot->target = *dst;
     slot->replacement = replacement;
@@ -215,6 +221,14 @@ static int ksu_selinux_hide_install_slot(struct ksu_selinux_hide_slot *slot, voi
     if (!ret) {
         pr_info("selinux_hide: %s slot patched\n", slot->name);
         return 0;
+    }
+
+    if (!allow_kprobe) {
+        /* Early boot (embedded LKM, pid 1): registering a kprobe before SMP and
+         * the kprobe subsystem are fully up risks a deadlock or a bad
+         * single-step. Leave this slot untouched instead of a boot loop. */
+        pr_err("selinux_hide: %s patch_text err: %d, kprobe deferred (early boot)\n", slot->name, ret);
+        return ret;
     }
 
     pr_err("selinux_hide: init: patch_text %s err: %d, try kprobe\n", slot->name, ret);
@@ -798,7 +812,7 @@ static int ksu_selinux_hide_enable()
     if (!orig_context_write) {
         pr_err("selinux_hide: context_write is NULL\n");
     } else if (ksu_selinux_hide_install_slot(&context_write_slot, (void **)context_write,
-                                             (void *)ksu_selinux_hide_tramp_context)) {
+                                             (void *)ksu_selinux_hide_tramp_context, true)) {
         pr_err("selinux_hide: context slot degraded; other slots continue\n");
     }
 
@@ -808,7 +822,7 @@ static int ksu_selinux_hide_enable()
     if (!orig_access_write) {
         pr_err("selinux_hide: access_write is NULL\n");
     } else if (ksu_selinux_hide_install_slot(&access_write_slot, (void **)access_write,
-                                             (void *)ksu_selinux_hide_tramp_access)) {
+                                             (void *)ksu_selinux_hide_tramp_access, true)) {
         pr_err("selinux_hide: access slot degraded; other slots continue\n");
     }
 
@@ -942,8 +956,15 @@ static void hook_selinux_status_open()
         sel_open_handle_status_slot = &ops->open;
     }
     orig_sel_open_handle_status = *sel_open_handle_status_slot;
+    if (!orig_sel_open_handle_status) {
+        pr_err("selinux_hide: status_open is NULL, skip\n");
+        sel_open_handle_status_slot = NULL;
+        return;
+    }
+    /* This runs either from a late_load module or from late_initcall() below,
+     * so SMP and the kprobe subsystem are up and the fallback is safe. */
     if (ksu_selinux_hide_install_slot(&status_open_slot, (void **)sel_open_handle_status_slot,
-                                      (void *)ksu_selinux_hide_tramp_status)) {
+                                      (void *)ksu_selinux_hide_tramp_status, true)) {
         pr_err("selinux_hide: status slot degraded (neither patch nor kprobe)\n");
         sel_open_handle_status_slot = NULL;
         orig_sel_open_handle_status = NULL;
@@ -956,12 +977,25 @@ void __init ksu_selinux_hide_init()
         pr_err("Failed to register selinux_hide feature handler\n");
     }
     if (ksu_late_loaded) {
+        /* late-load module: the system is already up, hook immediately. */
         initialize_fake_status();
+        hook_selinux_status_open();
     } else {
+        /* Embedded (pid 1) build: hooking status_open here runs before SMP and
+         * the kprobe subsystem are ready. Defer to late_initcall(). */
         static_key_enable(&fake_status_initialize_key.key);
+        pr_info("selinux_hide: defer status_open hook to late_initcall\n");
     }
-    hook_selinux_status_open();
 }
+
+static int __init ksu_selinux_hide_status_hook_late(void)
+{
+    if (!ksu_late_loaded) {
+        hook_selinux_status_open();
+    }
+    return 0;
+}
+late_initcall(ksu_selinux_hide_status_hook_late);
 
 void __exit ksu_selinux_hide_exit()
 {

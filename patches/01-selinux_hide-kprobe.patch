@@ -1,5 +1,5 @@
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 9d4dd6f..228316e 100644
+index 9d4dd6f..2055275 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -30,6 +30,11 @@
@@ -14,7 +14,7 @@ index 9d4dd6f..228316e 100644
  #include "objsec.h"
  #include "hook/patch_memory.h"
  #include "ksu.h"
-@@ -95,6 +100,171 @@ static int (*security_validate_transition_fn)(struct selinux_state *state, u32 o
+@@ -95,6 +100,185 @@ static int (*security_validate_transition_fn)(struct selinux_state *state, u32 o
  static write_op_fn *context_write, *access_write;
  static write_op_fn orig_context_write, orig_access_write;
  
@@ -122,9 +122,15 @@ index 9d4dd6f..228316e 100644
 + * Returns 0 when either path is active, negative when the slot has to be left
 + * alone.
 + */
-+static int ksu_selinux_hide_install_slot(struct ksu_selinux_hide_slot *slot, void **dst, void *replacement)
++static int ksu_selinux_hide_install_slot(struct ksu_selinux_hide_slot *slot, void **dst, void *replacement,
++                                         bool allow_kprobe)
 +{
 +    int ret;
++
++    if (!dst || !*dst) {
++        pr_err("selinux_hide: %s target is NULL, skip\n", slot->name);
++        return -EINVAL;
++    }
 +
 +    slot->target = *dst;
 +    slot->replacement = replacement;
@@ -133,6 +139,14 @@ index 9d4dd6f..228316e 100644
 +    if (!ret) {
 +        pr_info("selinux_hide: %s slot patched\n", slot->name);
 +        return 0;
++    }
++
++    if (!allow_kprobe) {
++        /* Early boot (embedded LKM, pid 1): registering a kprobe before SMP and
++         * the kprobe subsystem are fully up risks a deadlock or a bad
++         * single-step. Leave this slot untouched instead of a boot loop. */
++        pr_err("selinux_hide: %s patch_text err: %d, kprobe deferred (early boot)\n", slot->name, ret);
++        return ret;
 +    }
 +
 +    pr_err("selinux_hide: init: patch_text %s err: %d, try kprobe\n", slot->name, ret);
@@ -186,7 +200,7 @@ index 9d4dd6f..228316e 100644
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
  #define ksu_security_bounded_transition_compat(...) security_bounded_transition(__VA_ARGS__)
  #define ksu_security_validate_transition_compat(...) security_validate_transition_fn(__VA_ARGS__)
-@@ -115,6 +285,8 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
+@@ -115,6 +299,8 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
      if (likely(current_uid().val < 10000)) {
          return orig_context_write(file, buf, size);
      }
@@ -195,7 +209,7 @@ index 9d4dd6f..228316e 100644
      char *canon = NULL;
      u32 sid, len;
      ssize_t length;
-@@ -526,6 +698,56 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
+@@ -526,6 +712,56 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
  
  static void hook_selinux_status_open();
  static void ksu_selinux_hide_unhook();
@@ -252,7 +266,7 @@ index 9d4dd6f..228316e 100644
  static int ksu_selinux_hide_enable()
  {
      int ret;
-@@ -570,30 +792,44 @@ static int ksu_selinux_hide_enable()
+@@ -570,30 +806,44 @@ static int ksu_selinux_hide_enable()
  
      context_write = &selinux_write_op[SEL_CONTEXT];
      pr_info("selinux_hide: context_write: 0x%lx [%pSb]\n", (unsigned long)*context_write, *context_write);
@@ -267,7 +281,7 @@ index 9d4dd6f..228316e 100644
 +    if (!orig_context_write) {
 +        pr_err("selinux_hide: context_write is NULL\n");
 +    } else if (ksu_selinux_hide_install_slot(&context_write_slot, (void **)context_write,
-+                                             (void *)ksu_selinux_hide_tramp_context)) {
++                                             (void *)ksu_selinux_hide_tramp_context, true)) {
 +        pr_err("selinux_hide: context slot degraded; other slots continue\n");
      }
  
@@ -282,7 +296,7 @@ index 9d4dd6f..228316e 100644
 +    if (!orig_access_write) {
 +        pr_err("selinux_hide: access_write is NULL\n");
 +    } else if (ksu_selinux_hide_install_slot(&access_write_slot, (void **)access_write,
-+                                             (void *)ksu_selinux_hide_tramp_access)) {
++                                             (void *)ksu_selinux_hide_tramp_access, true)) {
 +        pr_err("selinux_hide: access slot degraded; other slots continue\n");
      }
  
@@ -309,7 +323,7 @@ index 9d4dd6f..228316e 100644
      }
  
      ret = ksu_lsm_hook(&selinux_inode_setxattr_hook);
-@@ -611,31 +847,23 @@ unhook:
+@@ -611,31 +861,23 @@ unhook:
  
  static void ksu_selinux_hide_unhook()
  {
@@ -356,7 +370,7 @@ index 9d4dd6f..228316e 100644
      ksu_lsm_unhook(&selinux_setprocattr_hook);
  }
  
-@@ -713,11 +941,10 @@ static void hook_selinux_status_open()
+@@ -713,11 +955,17 @@ static void hook_selinux_status_open()
          }
          sel_open_handle_status_slot = &ops->open;
      }
@@ -365,13 +379,48 @@ index 9d4dd6f..228316e 100644
 -    int ret = ksu_patch_text(sel_open_handle_status_slot, &new_fn, sizeof(new_fn), KSU_PATCH_TEXT_FLUSH_DCACHE);
 -    if (ret) {
 -        pr_err("selinux_hide: init: patch_text sel_open_handle_status err: %d\n", ret);
++    if (!orig_sel_open_handle_status) {
++        pr_err("selinux_hide: status_open is NULL, skip\n");
++        sel_open_handle_status_slot = NULL;
++        return;
++    }
++    /* This runs either from a late_load module or from late_initcall() below,
++     * so SMP and the kprobe subsystem are up and the fallback is safe. */
 +    if (ksu_selinux_hide_install_slot(&status_open_slot, (void **)sel_open_handle_status_slot,
-+                                      (void *)ksu_selinux_hide_tramp_status)) {
++                                      (void *)ksu_selinux_hide_tramp_status, true)) {
 +        pr_err("selinux_hide: status slot degraded (neither patch nor kprobe)\n");
          sel_open_handle_status_slot = NULL;
          orig_sel_open_handle_status = NULL;
      }
-@@ -744,6 +971,11 @@ void __exit ksu_selinux_hide_exit()
+@@ -729,13 +977,26 @@ void __init ksu_selinux_hide_init()
+         pr_err("Failed to register selinux_hide feature handler\n");
+     }
+     if (ksu_late_loaded) {
++        /* late-load module: the system is already up, hook immediately. */
+         initialize_fake_status();
++        hook_selinux_status_open();
+     } else {
++        /* Embedded (pid 1) build: hooking status_open here runs before SMP and
++         * the kprobe subsystem are ready. Defer to late_initcall(). */
+         static_key_enable(&fake_status_initialize_key.key);
++        pr_info("selinux_hide: defer status_open hook to late_initcall\n");
+     }
+-    hook_selinux_status_open();
+ }
+ 
++static int __init ksu_selinux_hide_status_hook_late(void)
++{
++    if (!ksu_late_loaded) {
++        hook_selinux_status_open();
++    }
++    return 0;
++}
++late_initcall(ksu_selinux_hide_status_hook_late);
++
+ void __exit ksu_selinux_hide_exit()
+ {
+     mutex_lock(&selinux_hide_mutex);
+@@ -744,6 +1005,11 @@ void __exit ksu_selinux_hide_exit()
          ksu_selinux_hide_running = false;
      }
      mutex_unlock(&selinux_hide_mutex);
