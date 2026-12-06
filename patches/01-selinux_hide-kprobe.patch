@@ -1,6 +1,8 @@
+diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
+index 9d4dd6f..38cc384 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
-@@ -25,6 +25,11 @@
+@@ -30,6 +30,11 @@
  #include "avc.h"
  #include "klog.h" // IWYU pragma: keep
  #include "linux/kallsyms.h"
@@ -12,7 +14,7 @@
  #include "objsec.h"
  #include "hook/patch_memory.h"
  #include "ksu.h"
-@@ -78,6 +83,171 @@
+@@ -95,6 +100,171 @@ static int (*security_validate_transition_fn)(struct selinux_state *state, u32 o
  static write_op_fn *context_write, *access_write;
  static write_op_fn orig_context_write, orig_access_write;
  
@@ -182,9 +184,9 @@
 +static struct ksu_selinux_hide_slot setprocattr_slot = { .name = "setprocattr" };
 +
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
- #define ksu_avc_has_perm_compat(...) avc_has_perm(__VA_ARGS__)
  #define ksu_security_bounded_transition_compat(...) security_bounded_transition(__VA_ARGS__)
-@@ -98,6 +268,8 @@
+ #define ksu_security_validate_transition_compat(...) security_validate_transition_fn(__VA_ARGS__)
+@@ -115,6 +285,8 @@ static ssize_t my_write_context(struct file *file, char *buf, size_t size)
      if (likely(current_uid().val < 10000)) {
          return orig_context_write(file, buf, size);
      }
@@ -193,7 +195,7 @@
      char *canon = NULL;
      u32 sid, len;
      ssize_t length;
-@@ -382,6 +554,56 @@
+@@ -526,6 +698,56 @@ static int my_sel_open_handle_status(struct inode *inode, struct file *filp)
  
  static void hook_selinux_status_open();
  static void ksu_selinux_hide_unhook();
@@ -250,12 +252,14 @@
  static int ksu_selinux_hide_enable()
  {
      int ret;
-@@ -408,63 +630,64 @@
+@@ -570,30 +792,44 @@ static int ksu_selinux_hide_enable()
  
      context_write = &selinux_write_op[SEL_CONTEXT];
      pr_info("selinux_hide: context_write: 0x%lx [%pSb]\n", (unsigned long)*context_write, *context_write);
 -    write_op_fn my = my_write_context;
      orig_context_write = *context_write;
+     // Keep backup once hooks may run, including failed enable attempts
+     ksu_selinux_hide_keep_backup = true;
 -    ret = ksu_patch_text(context_write, &my, sizeof(my), KSU_PATCH_TEXT_FLUSH_DCACHE);
 -    if (ret) {
 -        pr_err("selinux_hide: init: patch_text context_write err: %d\n", ret);
@@ -304,6 +308,10 @@
 +        }
      }
  
+     ret = ksu_lsm_hook(&selinux_inode_setxattr_hook);
+@@ -603,39 +839,27 @@ static int ksu_selinux_hide_enable()
+     }
+ 
      return 0;
 -
 -unhook:
@@ -314,6 +322,7 @@
  static void ksu_selinux_hide_unhook()
  {
 -    int ret;
+     ksu_lsm_unhook(&selinux_inode_setxattr_hook);
 -    if (orig_context_write) {
 -        ret =
 -            ksu_patch_text(context_write, &orig_context_write, sizeof(orig_context_write), KSU_PATCH_TEXT_FLUSH_DCACHE);
@@ -336,6 +345,7 @@
 -        if (ret) {
 -            pr_err("selinux_hide: exit: patch_text sel_open_handle_status err: %d\n", ret);
 -        }
++
 +    ksu_selinux_hide_remove_slot(&context_write_slot, (void **)context_write, orig_context_write);
 +    orig_context_write = NULL;
 +
@@ -354,7 +364,7 @@
      ksu_lsm_unhook(&selinux_setprocattr_hook);
  }
  
-@@ -542,11 +765,10 @@
+@@ -713,11 +937,10 @@ static void hook_selinux_status_open()
          }
          sel_open_handle_status_slot = &ops->open;
      }
@@ -369,7 +379,7 @@
          sel_open_handle_status_slot = NULL;
          orig_sel_open_handle_status = NULL;
      }
-@@ -573,6 +795,11 @@
+@@ -744,6 +967,11 @@ void __exit ksu_selinux_hide_exit()
          ksu_selinux_hide_running = false;
      }
      mutex_unlock(&selinux_hide_mutex);
