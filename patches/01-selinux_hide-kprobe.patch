@@ -1,5 +1,5 @@
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 9d4dd6f..71431ac 100644
+index 9d4dd6f..831dfbc 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -30,6 +30,11 @@
@@ -392,7 +392,18 @@ index 9d4dd6f..71431ac 100644
          sel_open_handle_status_slot = NULL;
          orig_sel_open_handle_status = NULL;
      }
-@@ -744,6 +992,11 @@ void __exit ksu_selinux_hide_exit()
+@@ -733,7 +981,9 @@ void __init ksu_selinux_hide_init()
+     } else {
+         static_key_enable(&fake_status_initialize_key.key);
+     }
+-    hook_selinux_status_open();
++    /* Do NOT hook status_open here. On LKM load this would arm a kprobe while
++     * the feature is still disabled, so every status read would be single-
++     * stepped and can wedge the boot. enable() hooks it when actually turned on. */
+ }
+ 
+ void __exit ksu_selinux_hide_exit()
+@@ -744,6 +994,11 @@ void __exit ksu_selinux_hide_exit()
          ksu_selinux_hide_running = false;
      }
      mutex_unlock(&selinux_hide_mutex);

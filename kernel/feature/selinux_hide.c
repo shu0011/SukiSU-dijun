@@ -981,7 +981,9 @@ void __init ksu_selinux_hide_init()
     } else {
         static_key_enable(&fake_status_initialize_key.key);
     }
-    hook_selinux_status_open();
+    /* Do NOT hook status_open here. On LKM load this would arm a kprobe while
+     * the feature is still disabled, so every status read would be single-
+     * stepped and can wedge the boot. enable() hooks it when actually turned on. */
 }
 
 void __exit ksu_selinux_hide_exit()
