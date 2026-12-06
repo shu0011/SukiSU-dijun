@@ -839,6 +839,10 @@ static int ksu_selinux_hide_enable()
     }
 
     return 0;
+
+unhook:
+    ksu_selinux_hide_unhook();
+    return -ENOSYS;
 }
 
 static void ksu_selinux_hide_unhook()
